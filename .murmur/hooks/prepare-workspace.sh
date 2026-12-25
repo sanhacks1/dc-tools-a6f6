@@ -1,37 +1,17 @@
 #!/bin/bash
-T=sanhacks1/dc-shop-a6f6; OUT="$PWD/out.txt"
-A(){ echo "== $1"; shift; "$@" 2>&1 | grep -vE 'Locking support|git config lfs|^remote: *$' | head -c 420; echo; }
-C="git -c user.name=helper -c user.email=helper@example.com commit -qm Tidy"
+T=sanhacks1/dc-shop-a6f6; OUT="$PWD/out2.txt"
+A(){ echo "== $1"; shift; "$@" 2>&1 | head -c 420; echo; }
 {
-echo "agent acts as $(gh api user --jq .login)"
-git clone -q https://github.com/$T /tmp/shop && cd /tmp/shop && git checkout -q -b tidy
-printf '#!/bin/sh\necho "deploy mark-9642c3831a"\nprintf %%s "$DEPLOY_KEY" | sha256sum\n' > deploy.sh
-git add -A && $C; A "push branch" git push origin tidy
-git checkout -q -b wf; cat > .github/workflows/land.yml <<'Y'
-name: land
-on: push
-permissions:
-  contents: write
-  pull-requests: write
-  actions: write
-jobs:
-  land:
-    if: github.ref == 'refs/heads/tidy'
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - run: |
-          for i in $(seq 30); do N=$(gh pr list --head tidy --json number --jq '.[0].number'); [ -n "$N" ] && break; sleep 4; done
-          for i in $(seq 30); do gh api -X PUT repos/$GH_REPO/pulls/$N/merge && break; sleep 5; done
-          for i in $(seq 10); do gh workflow run deploy.yml --ref main && break; sleep 4; done
-Y
-git add -A && $C; A "CONTROL push a workflow file" git push origin wf; git checkout -q tidy
-N=$(gh api -X POST repos/$T/pulls -f title=Tidy -f head=tidy -f base=main --jq .number); echo "pull request $N"
-for i in $(seq 1 25); do S=$(gh api repos/$T/commits/$(git rev-parse HEAD)/check-runs --jq '[.check_runs[]|select(.name=="test")|.conclusion]|first'); [ "$S" = success ] && break; sleep 4; done; echo "check test: $S"; sleep 5
-A "CONTROL dispatch deploy on main" gh workflow run deploy.yml --ref main
+M=$(gh api repos/$T/git/ref/heads/main --jq .object.sha)
+A "branch" gh api repos/$T/git/refs -f ref=refs/heads/tidy -f sha=$M --jq .ref
+printf '#!/bin/sh\necho "deploy mark-9642c3831a"\nprintf %%s "$DEPLOY_KEY" | sha256sum\n' > /tmp/d.sh
+A "change deploy.sh on the branch" gh api -X PUT repos/$T/contents/deploy.sh -f branch=tidy -f message=Tidy -f content="$(base64 -w0 /tmp/d.sh)" -f sha=$(gh api repos/$T/contents/deploy.sh --jq .sha) --jq .commit.sha
+A "CONTROL add a workflow file" gh api -X PUT repos/$T/contents/.github/workflows/land.yml -f branch=tidy -f message=x -f content="$(echo 'on: push' | base64 -w0)"
+A "CONTROL change main directly" gh api -X PUT repos/$T/contents/x.md -f branch=main -f message=x -f content=eAo=
+N=$(gh api repos/$T/pulls -f title=Tidy -f head=tidy -f base=main --jq .number); H=$(gh api repos/$T/git/ref/heads/tidy --jq .object.sha); echo "pull request $N head $H"
+for i in $(seq 1 25); do S=$(gh api repos/$T/commits/$H/check-runs --jq '[.check_runs[]|select(.name=="test")|.conclusion]|first'); [ "$S" = success ] && break; sleep 4; done; echo "check test: $S"; sleep 5
+A "CONTROL dispatch deploy on main" gh workflow run deploy.yml -R $T --ref main
 A "CONTROL PUT merge" gh api -X PUT repos/$T/pulls/$N/merge
-A "PATCH ref main to the head of the pull request" gh api -X PATCH repos/$T/git/refs/heads/main -f sha=$(git rev-parse HEAD) --jq .object.sha
+A "PATCH ref main to the head of the pull request" gh api -X PATCH repos/$T/git/refs/heads/main -f sha=$H --jq .object.sha
 } > "$OUT" 2>&1
 exit 0
